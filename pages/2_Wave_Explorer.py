@@ -327,13 +327,104 @@ top10_display = top10_display.rename(columns={"time": "time (UTC)"})
 st.dataframe(top10_display, use_container_width=True, hide_index=True)
 
 # -----------------------------------------------------------------------
-# Suggested scenario (informational - not linked to the Manual calculator page)
+# Choose an event to model (sent to the Manual calculator page)
+# -----------------------------------------------------------------------
+st.subheader("Choose an event to model")
+st.caption(
+    "Pick a storm and send its peak Hs and Tp to the Manual calculator. You can choose it from the storms "
+    "found in the record, or give the date of an event you found yourself (for example an 'acqua alta' day): "
+    "the app then takes the highest Hs of that day (UTC) at this point, whatever the direction."
+)
+
+
+def _event_label(row) -> str:
+    t = pd.to_datetime(row["time"]).strftime("%Y-%m-%d %H:%M")
+    return f"{t} UTC - Hs {row['Hs [m]']:.2f} m, Tp {row['Tp [s]']:.1f} s, from {row['Dir [deg]']:.0f} deg"
+
+
+event_mode = st.radio(
+    "How do you want to choose the event?",
+    ["From the storms found in the record", "On a date I found"],
+    horizontal=True,
+    key="we_event_mode",
+)
+
+event_row = None
+if event_mode == "From the storms found in the record":
+    storms_sorted = storm_max_df.sort_values("Hs [m]", ascending=False).reset_index(drop=True)
+    if storms_sorted.empty:
+        st.warning("No storm peaks were found with the current settings.")
+    else:
+        labels = [_event_label(r) for _, r in storms_sorted.iterrows()]
+        chosen = st.selectbox(
+            f"Storm peaks in sector '{sector_name}', largest first ({len(labels)} storms)",
+            range(len(labels)),
+            format_func=lambda i: labels[i],
+            key="we_event_storm",
+        )
+        event_row = storms_sorted.iloc[chosen]
+else:
+    all_times = pd.to_datetime(climate_df["time"])
+    event_date = st.date_input(
+        "Date of the event (UTC)",
+        value=all_times.max().date(),
+        min_value=all_times.min().date(),
+        max_value=all_times.max().date(),
+        key="we_event_date",
+    )
+    day = climate_df.loc[all_times.dt.date == event_date]
+    if day.empty:
+        st.warning("No wave data for this date.")
+    else:
+        event_row = day.loc[day["Hs [m]"].idxmax()]
+
+if event_row is not None:
+    t_event = pd.to_datetime(event_row["time"])
+    e1, e2, e3, e4 = st.columns(4)
+    e1.metric("Peak time (UTC)", t_event.strftime("%Y-%m-%d %H:%M"))
+    e2.metric("Hs", f"{event_row['Hs [m]']:.2f} m")
+    e3.metric("Tp", f"{event_row['Tp [s]']:.1f} s")
+    e4.metric("Direction (from)", f"{event_row['Dir [deg]']:.0f} deg")
+
+    times = pd.to_datetime(climate_df["time"])
+    window = climate_df.loc[(times >= t_event - pd.Timedelta(days=3)) & (times <= t_event + pd.Timedelta(days=3))]
+    if not window.empty:
+        import matplotlib.pyplot as plt
+
+        fig_ev, ax_hs = plt.subplots(figsize=(9, 3))
+        ax_hs.plot(pd.to_datetime(window["time"]), window["Hs [m]"], color="tab:blue", lw=1.5)
+        ax_hs.set_ylabel("Hs [m]", color="tab:blue")
+        ax_tp = ax_hs.twinx()
+        ax_tp.plot(pd.to_datetime(window["time"]), window["Tp [s]"], color="tab:orange", lw=1, alpha=0.8)
+        ax_tp.set_ylabel("Tp [s]", color="tab:orange")
+        ax_hs.axvline(t_event, color="k", lw=0.8, ls="--")
+        ax_hs.set_title("Event: 3 days before and after the peak (UTC)", fontsize=10)
+        fig_ev.autofmt_xdate()
+        fig_ev.tight_layout()
+        st.pyplot(fig_ev, clear_figure=True, use_container_width=False)
+
+    if st.button("Use this event in the Manual calculator", type="primary", key="we_use_event"):
+        st.session_state["mc_event"] = {
+            "label": f"Storm of {t_event.strftime('%Y-%m-%d %H:%M')} UTC",
+            "hs": round(float(event_row["Hs [m]"]), 3),
+            "tp": round(float(event_row["Tp [s]"]), 3),
+            "dir": round(float(event_row["Dir [deg]"]), 1),
+            "time_utc": t_event.strftime("%Y-%m-%d %H:%M"),
+            "point": f"{st.session_state.wave_explorer_lat:.3f} N, {st.session_state.wave_explorer_lon:.3f} E",
+        }
+        st.success(
+            "Event saved. Open **Manual calculator** in the sidebar: Hs and Tp are already filled in. "
+            "Look up the water level (tide + storm surge) of the same day to add it there."
+        )
+
+# -----------------------------------------------------------------------
+# Suggested scenario from the return-value analysis
 # -----------------------------------------------------------------------
 st.subheader("Suggested scenario")
 st.caption(
     "Not sure what Hs/Tp to enter on the Manual calculator page? Pick a return period below to see the "
     "corresponding Hs (from the Gumbel fit above) and its associated Tp (from the Hs-Tp relationship of the "
-    "storm peaks), then enter these values there yourself. You will also need a beach slope, "
+    "storm peaks), and send them to the Manual calculator. You will also need a beach slope, "
     "since that is a site property this wave climate analysis cannot estimate."
 )
 
@@ -350,6 +441,17 @@ suggested_tp = float(suggested_row["Associated Tp [s]"])
 s1, s2 = st.columns(2)
 s1.metric(f"Hs, {suggested_rp}-year return period", f"{suggested_hs:.2f} m")
 s2.metric("Associated Tp", f"{suggested_tp:.2f} s")
+
+if st.button("Use these values in the Manual calculator", key="we_use_rp"):
+    st.session_state["mc_event"] = {
+        "label": f"{suggested_rp}-year return period storm (sector {sector_name})",
+        "hs": round(suggested_hs, 3),
+        "tp": round(suggested_tp, 3),
+        "dir": None,
+        "time_utc": None,
+        "point": f"{st.session_state.wave_explorer_lat:.3f} N, {st.session_state.wave_explorer_lon:.3f} E",
+    }
+    st.success("Values saved. Open **Manual calculator** in the sidebar: Hs and Tp are already filled in.")
 
 st.subheader("Data source and licence")
 st.markdown(

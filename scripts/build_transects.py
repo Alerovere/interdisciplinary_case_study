@@ -3,7 +3,7 @@ Interdisciplinary case study repository.
 
 Input : raw/G0*_G42.csv  (Emlid Reach exports already converted to Genova 1942;
         not included in the repository)
-Output: data/transects/...
+Output: transects/  (T01.csv ... for the app, qgis/ for GIS)
 """
 import glob
 import os
@@ -13,8 +13,8 @@ import numpy as np
 import pandas as pd
 from shapely.geometry import LineString, Point
 
-OUT = "data/transects"  # run from the repository root
-os.makedirs(f"{OUT}/app_profiles", exist_ok=True)
+OUT = "transects"  # run from the repository root
+os.makedirs(f"{OUT}/qgis", exist_ok=True)
 
 frames = []
 for f in sorted(glob.glob("raw/G0*_G42.csv")):
@@ -93,7 +93,7 @@ for i, ((survey, prof), g) in enumerate(order, start=1):
     # app-ready profile: distance from the seaward end and elevation only
     p[["dist_m", "z_G42_m"]].rename(
         columns={"dist_m": "distance_m", "z_G42_m": "elevation_m"}
-    ).to_csv(f"{OUT}/app_profiles/{tid}.csv", index=False)
+    ).to_csv(f"{OUT}/{tid}.csv", index=False)
 
     imax = p["z_G42_m"].idxmax()
     seaward = p.iloc[0]
@@ -138,14 +138,14 @@ for i, a in summ.iterrows():
                 n = summ.at[k, "notes"]
                 summ.at[k, "notes"] = (n + "; " if n else "") + f"almost the same line as {other['transect']}"
 
-points.to_csv(f"{OUT}/transects_points.csv", index=False)
+points.to_csv(f"{OUT}/qgis/transects_points.csv", index=False)
 summ.to_csv(f"{OUT}/transects_summary.csv", index=False)
 
 gp = gpd.GeoDataFrame(
     points, geometry=[Point(xy) for xy in zip(points.x_utm33, points.y_utm33)], crs="EPSG:32633"
 )
 gl = gpd.GeoDataFrame(pd.DataFrame(lines).merge(summ, on="transect"), crs="EPSG:32633")
-gpkg = f"{OUT}/transects_cavallino.gpkg"
+gpkg = f"{OUT}/qgis/transects_cavallino.gpkg"
 if os.path.exists(gpkg):
     os.remove(gpkg)
 gl.to_file(gpkg, layer="transect_lines", driver="GPKG")

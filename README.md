@@ -9,19 +9,21 @@ QGIS.
 | Path | What it is |
 |---|---|
 | `app.py`, `pages/`, `src/` | The Streamlit app (home page, **Manual calculator**, **Wave Explorer**) |
-| `data/transects/` | 15 RTK-GNSS beach transects in Genova 1942, for the app and for QGIS – see its [README](data/transects/README.md) |
+| [`transects/`](transects/) | **The 15 beach transects** (`T01.csv` … `T15.csv`) to load in the app, plus GIS files for QGIS – start from its [README](transects/README.md) |
 | `scripts/build_transects.py` | How the transects were cleaned and ordered (the raw field exports are not in this repository) |
 | `requirements.txt` | Python packages needed by the app |
 
 ### The app
 
-- **Manual calculator** – enter significant wave height, peak period and beach slope, plus the
-  observed water level (tide + storm surge), and compare 10 empirical runup models. Choose one of
-  the Cavallino transects (or upload your own profile) to see the result on the beach section, and
-  download the table and the figure.
 - **Wave Explorer** – long-term wave climate at an offshore point (default: off Cavallino,
   45.40 N 12.52 E) from the Copernicus Marine Mediterranean wave reanalysis: largest storms,
-  wave rose, return values, and a suggested Hs/Tp for a chosen return period.
+  wave rose, return values. **Choose an event** – a storm from the record, the storm of a date you
+  found yourself, or a return-period storm – and send its Hs and Tp to the Manual calculator.
+- **Manual calculator** – Hs and Tp (filled in from the chosen event), beach slope, the water
+  level of the event (tide + storm surge) and, optionally, a **sea-level-rise scenario** that you look
+  up yourself (e.g. IPCC AR6 for the Venice tide gauge). It compares 10 empirical runup models, shows
+  the event today and with sea-level rise on the transect you upload from
+  [`transects/`](transects/), and lets you download the table and the figures.
 
 All elevations used in the app must be in the same reference system as the transects
 (**Genova 1942**). Venice water levels are usually given above the tide-gauge zero ZMPS:

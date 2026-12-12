@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -18,14 +16,6 @@ from src.runup_models import MODEL_CITATIONS, MODEL_ORDER, RunupInputs, compute_
 ZMPS_TO_G42 = 0.2356
 REF_ZMPS = "ZMPS (Venice tide-gauge zero)"
 REF_G42 = "Genova 1942 (same as the transects)"
-
-TRANSECT_DIR =Path(__file__).resolve().parents[1] / "data" / "transects" / "app_profiles"
-TRANSECTS = sorted(p.stem for p in TRANSECT_DIR.glob("T*.csv"))
-
-
-def load_transect(name: str) -> pd.DataFrame:
-    df = pd.read_csv(TRANSECT_DIR / f"{name}.csv")
-    return df.rename(columns={"distance_m": "x", "elevation_m": "y"})[["x", "y"]]
 
 
 def compute_risk_status(results_df: pd.DataFrame, include_swl: bool, threshold: float):
@@ -67,17 +57,28 @@ st.info(
     "Use this page to estimate wave runup and, optionally, total water level for a single "
     "user-defined scenario. Enter representative values for significant wave height, peak wave period, "
     f"and beach slope. All {len(MODEL_ORDER)} empirical runup models available in py-wave-runup are computed "
-    "and compared. You can optionally include tide + storm surge, define a critical elevation threshold, "
-    "and upload a beach profile to visualize the modelled elevations on a cross-shore section."
+    "and compared. You can add the water level of the event (tide + storm surge), a sea-level-rise "
+    "scenario, a critical elevation threshold, and a transect file to see the result on the beach. "
+    "Hs and Tp can be sent here from an event chosen in the Wave Explorer."
 )
 
 with st.sidebar:
     st.header("Manual inputs")
 
+    event = st.session_state.get("mc_event")
+    if event:
+        st.info(
+            f"**Event from the Wave Explorer**  \n{event['label']}  \n"
+            f"Hs = {event['hs']:.2f} m, Tp = {event['tp']:.1f} s"
+        )
+        if st.button("Clear event", key="mc_clear_event"):
+            del st.session_state["mc_event"]
+            st.rerun()
+
     hs = st.number_input(
         "Significant wave height Hs [m]",
         min_value=0.001,
-        value=1.5,
+        value=float(event["hs"]) if event else 1.5,
         step=0.1,
         format="%.3f",
         help="Representative offshore or nearshore significant wave height for the scenario being analysed.",
@@ -86,7 +87,7 @@ with st.sidebar:
     tp = st.number_input(
         "Wave period Tp [s]",
         min_value=0.001,
-        value=8.0,
+        value=float(event["tp"]) if event else 8.0,
         step=0.1,
         format="%.3f",
         help="Representative peak wave period associated with Hs.",
@@ -137,6 +138,31 @@ with st.sidebar:
         else:
             st.caption(f"eta = **{swl:.3f} m above Genova 1942**.")
 
+    include_slr = st.checkbox(
+        "Add sea-level rise (IPCC scenario)",
+        value=False,
+        help="Model the same event on a higher sea: the sea-level rise is added to the water level of the event.",
+    )
+    slr = 0.0
+    slr_label = ""
+    if include_slr:
+        slr_label = st.text_input(
+            "Scenario",
+            placeholder="e.g. SSP2-4.5, 2100, median",
+            help="Write which scenario, year and percentile the value comes from: it is printed with the results.",
+        )
+        slr = st.number_input(
+            "Sea-level rise to add [m]",
+            value=0.0,
+            step=0.05,
+            format="%.2f",
+            help=(
+                "Look it up yourself, for example in the NASA / IPCC AR6 Sea Level Projection Tool at the "
+                "Venezia tide gauge (its projections include the local land subsidence). AR6 values are "
+                "relative to the 1995-2014 average sea level."
+            ),
+        )
+
     include_threshold = st.checkbox(
         "Include critical elevation threshold",
         value=False,
@@ -167,25 +193,15 @@ with st.sidebar:
             ),
         )
 
-    profile_source = st.radio(
-        "Beach profile",
-        ["Cavallino transect", "Upload a file", "None"],
+    uploaded_profile = st.file_uploader(
+        "Upload a transect file (.csv, .txt, .dat)",
+        type=["csv", "txt", "dat"],
         help=(
-            "Optional cross-shore profile used to draw the modelled elevations on a section. "
-            "The Cavallino transects were surveyed with RTK GNSS; elevations are in metres "
-            "above Genova 1942, distances from the seaward end of each transect."
+            "Optional. Download your transect (T01.csv ... T15.csv) from the transects/ folder of the "
+            "course repository, or use your own profile. First column: cross-shore distance from the "
+            "seaward end [m]; second column: elevation [m, Genova 1942]."
         ),
     )
-    transect_name = None
-    uploaded_profile = None
-    if profile_source == "Cavallino transect" and TRANSECTS:
-        transect_name = st.selectbox("Transect", TRANSECTS)
-    elif profile_source == "Upload a file":
-        uploaded_profile = st.file_uploader(
-            "Upload beach profile (.csv, .txt, .dat)",
-            type=["csv", "txt", "dat"],
-            help="Two columns: cross-shore distance and elevation, in metres.",
-        )
 
     calculate = st.button("Calculate", type="primary", use_container_width=True)
 
@@ -195,22 +211,25 @@ with st.sidebar:
 # page as soon as a download button (or any other widget) triggers the next rerun. Instead,
 # the results of clicking Calculate are cached in session_state, and the rest of the page
 # is gated on "do we have a cached result" rather than "was Calculate just clicked".
+TWL_COL = "Total water level [m]"
+SLR_COL = "Total water level + sea-level rise [m]"
+
 if calculate:
-    profile_df = load_transect(transect_name) if transect_name else read_profile(uploaded_profile)
+    profile_df = read_profile(uploaded_profile)
 
     values = RunupInputs(hs=hs, tp=tp, slope=slope, swl=swl, r=roughness)
     runup_results = compute_runup(values)
+    has_twl = include_swl or include_slr
 
     rows = []
     for model in MODEL_ORDER:
         runup = runup_results.get(model, np.nan)
         if np.isfinite(runup):
-            row = {
-                "Model": model,
-                "Runup [m]": round(float(runup), 3),
-            }
-            if include_swl:
-                row["Total water level [m]"] = round(float(runup + swl), 3)
+            row = {"Model": model, "Runup [m]": round(float(runup), 3)}
+            if has_twl:
+                row[TWL_COL] = round(float(runup + swl), 3)
+            if include_slr:
+                row[SLR_COL] = round(float(runup + swl + slr), 3)
             rows.append(row)
 
     results_df = pd.DataFrame(rows)
@@ -227,8 +246,13 @@ if calculate:
         "slope": slope,
         "swl": swl,
         "include_swl": include_swl,
+        "include_slr": include_slr,
+        "slr": slr,
+        "slr_label": slr_label.strip(),
         "include_threshold": include_threshold,
         "threshold": threshold,
+        "event": dict(event) if event else None,
+        "profile_name": getattr(uploaded_profile, "name", None),
     }
 
 if "mc_results_df" not in st.session_state:
@@ -243,22 +267,33 @@ tp = cached["tp"]
 slope = cached["slope"]
 swl = cached["swl"]
 include_swl = cached["include_swl"]
+include_slr = cached.get("include_slr", False)
+slr = cached.get("slr", 0.0)
+slr_label = cached.get("slr_label", "") or "sea-level rise scenario"
 include_threshold = cached["include_threshold"]
 threshold = cached["threshold"]
+event = cached.get("event")
+profile_name = cached.get("profile_name")
+has_twl = TWL_COL in results_df.columns
 
 # -----------------------------------------------------------------------
 # Results
 # -----------------------------------------------------------------------
 st.subheader("Results")
 
+lines = []
+if event:
+    lines.append(f"Event: {event['label']} (Wave Explorer point {event['point']}).")
+lines.append(f"Waves and beach: Hs = {hs:.2f} m, Tp = {tp:.2f} s, beta = {slope:.3f}.")
 if include_swl:
-    st.caption(
-        f"Scenario used: Hs = {hs:.3f} m, Tp = {tp:.3f} s, beta = {slope:.3f}, eta = {swl:.3f} m above Genova 1942."
-    )
+    lines.append(f"Water level of the event (tide + storm surge): eta = {swl:.3f} m above Genova 1942.")
 else:
-    st.caption(
-        f"Scenario used: Hs = {hs:.3f} m, Tp = {tp:.3f} s, beta = {slope:.3f}, eta not included."
-    )
+    lines.append("Water level of the event not included (eta = 0).")
+if include_slr:
+    lines.append(f"Sea-level rise: +{slr:.2f} m ({slr_label}).")
+if profile_name:
+    lines.append(f"Transect: {profile_name}.")
+st.caption("  \n".join(lines))
 
 n_missing = len(MODEL_ORDER) - len(results_df)
 if n_missing:
@@ -267,69 +302,83 @@ if n_missing:
         f"({n_missing} did not, typically because the input falls outside that model's calibration range)."
     )
 
-if include_swl:
-    display_df = results_df[["Model", "Runup [m]", "Total water level [m]"]]
-else:
-    display_df = results_df[["Model", "Runup [m]"]]
+level_cols = ["Runup [m]"] + ([TWL_COL] if has_twl else []) + ([SLR_COL] if include_slr else [])
+metric_names = {
+    "Runup [m]": "Runup R2%",
+    TWL_COL: "Total water level, event",
+    SLR_COL: "Total water level, with sea-level rise",
+}
+mcols = st.columns(len(level_cols))
+for col, name in zip(mcols, level_cols):
+    v = results_df[name].to_numpy(dtype=float)
+    col.metric(f"{metric_names[name]} (mean of models)", f"{v.mean():.2f} m", help=f"Standard deviation across models: {v.std():.2f} m")
+if has_twl:
+    st.caption(
+        "Total water levels are elevations above Genova 1942, like the transects and the LiDAR: "
+        "the mean is the level to use for the flood map in QGIS."
+    )
 
+display_df = results_df[["Model"] + level_cols]
 st.dataframe(display_df, use_container_width=True, hide_index=True)
 
-risk_color = None
-risk_label = None
-risk_text = None
-if include_threshold and threshold is not None:
-    risk_color, risk_label, risk_text = compute_risk_status(results_df, include_swl, float(threshold))
 
-# -----------------------------------------------------------------------
-# 2a/2b: model comparison, with or without a beach profile
-# -----------------------------------------------------------------------
-main_png = None
-main_png_name = "model_comparison.png"
+def show_figure(plot_df: pd.DataFrame, title: str, png_name: str):
+    """Draw the model comparison (and the profile, if any) for one set of levels."""
+    risk_color = risk_label = risk_text = None
+    if include_threshold and threshold is not None:
+        risk_color, risk_label, risk_text = compute_risk_status(plot_df, TWL_COL in plot_df.columns, float(threshold))
 
-if profile_df is None:
-    st.subheader("Model comparison")
-    st.caption(
-        "This plot compares the empirical model results for the selected scenario. "
-        "If a water-level offset is included, the darker bar shows runup and the lighter extension shows the added water-level contribution."
-    )
-
-    col1, col2, col3 = st.columns([0.2, 4.6, 0.2])
-    with col2:
-        fig_compare = plot_runup_twl_comparison(
-            results_df,
+    st.subheader(title)
+    fig = None
+    if profile_df is not None:
+        st.caption(
+            "Left: model-by-model comparison. Right: the transect with the individual modelled elevations, "
+            "their mean and the ±1 standard deviation range, on the same vertical scale."
+        )
+        try:
+            fig = plot_profile_and_runup_bars(
+                profile_df, plot_df, threshold=threshold if include_threshold else None
+            )
+        except Exception as e:
+            st.warning(f"Could not plot the beach profile: {e}")
+    if fig is None:
+        st.caption(
+            "Model-by-model comparison. When a water level is included, the darker bar is runup and the "
+            "lighter extension is the water level added to it."
+        )
+        fig = plot_runup_twl_comparison(
+            plot_df,
             threshold=threshold if include_threshold else None,
             risk_color=risk_color,
             risk_label=risk_label,
         )
-        main_png = fig_to_png_bytes(fig_compare)
-        st.pyplot(fig_compare, clear_figure=False, use_container_width=False)
-else:
-    st.subheader("Model comparison and beach profile")
-    st.caption(
-        "Left: the same model-by-model comparison as above. Right: the uploaded beach profile with the "
-        "individual modelled elevations, their mean, and the ±1 standard deviation range. Both panels share "
-        "the same vertical (elevation) scale."
+    png = fig_to_png_bytes(fig)
+    st.pyplot(fig, clear_figure=False, use_container_width=False)
+    if risk_text:
+        st.markdown(
+            f"<div style='padding:0.6rem 0.8rem;border-radius:0.5rem;background:{risk_color};color:white;font-weight:600;'>{risk_text}</div>",
+            unsafe_allow_html=True,
+        )
+    st.download_button(
+        "Download this figure (PNG)",
+        data=png,
+        file_name=png_name,
+        mime="image/png",
+        key=f"dl_{png_name}",
     )
 
-    try:
-        fig_combined = plot_profile_and_runup_bars(
-            profile_df,
-            results_df,
-            threshold=threshold if include_threshold else None,
-        )
-        main_png = fig_to_png_bytes(fig_combined)
-        main_png_name = "model_comparison_and_profile.png"
-        st.pyplot(fig_combined, clear_figure=False, use_container_width=False)
-    except Exception as e:
-        st.warning(f"Could not plot the beach profile: {e}")
-        fig_compare = plot_runup_twl_comparison(
-            results_df,
-            threshold=threshold if include_threshold else None,
-            risk_color=risk_color,
-            risk_label=risk_label,
-        )
-        main_png = fig_to_png_bytes(fig_compare)
-        st.pyplot(fig_compare, clear_figure=False, use_container_width=False)
+
+base_cols = ["Model", "Runup [m]"] + ([TWL_COL] if has_twl else [])
+show_figure(
+    results_df[base_cols],
+    "The event" if not include_slr else "The event, with today's sea level",
+    "runup_event.png",
+)
+
+if include_slr:
+    future_df = results_df[["Model", "Runup [m]"]].copy()
+    future_df[TWL_COL] = results_df[SLR_COL]
+    show_figure(future_df, f"The same event with sea-level rise: +{slr:.2f} m ({slr_label})", "runup_event_slr.png")
 
 if include_threshold and threshold is not None:
     st.markdown(
@@ -341,35 +390,32 @@ Orange = threshold lies within the mean ± 1 SD model range.
 Red = threshold below mean - 1 SD, indicating robust exceedance.
 """
     )
-    st.markdown(
-        f"<div style='padding:0.6rem 0.8rem;border-radius:0.5rem;background:{risk_color};color:white;font-weight:600;'>{risk_text}</div>",
-        unsafe_allow_html=True,
-    )
 
 # -----------------------------------------------------------------------
 # Downloads
 # -----------------------------------------------------------------------
-st.subheader("Downloads")
+st.subheader("Download the results")
 
-csv_bytes = display_df.to_csv(index=False).encode("utf-8")
-dl_col1, dl_col2 = st.columns(2)
-with dl_col1:
-    st.download_button(
-        "Download results table (CSV)",
-        data=csv_bytes,
-        file_name="manual_calculator_results.csv",
-        mime="text/csv",
-        use_container_width=True,
-    )
-with dl_col2:
-    if main_png is not None:
-        st.download_button(
-            "Download figure (PNG)",
-            data=main_png,
-            file_name=main_png_name,
-            mime="image/png",
-            use_container_width=True,
-        )
+export_df = display_df.copy()
+export_df["Hs [m]"] = hs
+export_df["Tp [s]"] = tp
+export_df["beta"] = slope
+export_df["eta [m G42]"] = swl
+if include_slr:
+    export_df["sea-level rise [m]"] = slr
+    export_df["scenario"] = slr_label
+if event:
+    export_df["event"] = event["label"]
+if profile_name:
+    export_df["transect"] = profile_name
+
+st.download_button(
+    "Download results table (CSV)",
+    data=export_df.to_csv(index=False).encode("utf-8"),
+    file_name="runup_results.csv",
+    mime="text/csv",
+)
+st.caption("The CSV contains the results of every model and, in the last columns, all the inputs you used.")
 
 # -----------------------------------------------------------------------
 # Citations

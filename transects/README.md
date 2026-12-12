@@ -18,17 +18,26 @@ Fifteen cross-shore transects of the beach at Cavallino-Treporti (Venice), surve
 Water levels for Venice are usually reported in centimetres above ZMPS. To compare them with these
 profiles, convert them to Genova 1942: `level_G42 [m] = level_ZMPS [m] − 0.2356`.
 
+## Use a transect in the app
+
+1. Choose your transect(s) on the map above and in `transects_summary.csv`.
+2. Open the file of your transect in this folder, for example [`T05.csv`](T05.csv).
+3. Click **Download raw file** (the download icon at the top right of the file on GitHub).
+4. In the app, open **Manual calculator**, choose *Upload a transect file* and select the file.
+
+Each `Txx.csv` has two columns: `distance_m` (from the seaward end) and `elevation_m` (Genova 1942).
+
 ## Files
 
 | File | What it is | Use it in |
 |---|---|---|
-| `app_profiles/T01.csv` … `T15.csv` | One file per transect, two columns: `distance_m`, `elevation_m` (Genova 1942) | the Streamlit app (built in, or upload) |
-| `transects_points.csv` | All points of all transects, with coordinates and field notes | QGIS (*Delimited text*, X = `x_utm33`, Y = `y_utm33`, EPSG:32633), spreadsheets |
+| `T01.csv` … `T15.csv` | One file per transect: `distance_m`, `elevation_m` | the Streamlit app |
 | `transects_summary.csv` | One row per transect: length, highest point, seaward and landward end, notes | choosing transects |
-| `transects_cavallino.gpkg` | GeoPackage with two layers, `transect_lines` and `transect_points` (EPSG:32633) | QGIS (drag and drop) |
 | `transects_overview.png` | Map and profiles above | reports |
+| `qgis/transects_cavallino.gpkg` | GeoPackage with two layers, `transect_lines` and `transect_points` (EPSG:32633) | QGIS (drag and drop) |
+| `qgis/transects_points.csv` | All points of all transects, with coordinates and field notes | QGIS (*Delimited text*, X = `x_utm33`, Y = `y_utm33`, EPSG:32633), spreadsheets |
 
-### Columns of `transects_points.csv`
+### Columns of `qgis/transects_points.csv`
 
 | Column | Meaning |
 |---|---|
