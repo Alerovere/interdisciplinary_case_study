@@ -1,0 +1,9 @@
+streamlit
+numpy
+pandas
+matplotlib
+plotly
+scipy
+py-wave-runup
+copernicusmarine
+xarray
